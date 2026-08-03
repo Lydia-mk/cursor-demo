@@ -1,0 +1,90 @@
+"use client";
+
+import type { DocumentContent } from "@/lib/types";
+
+interface DocumentReportViewProps {
+  fileName: string;
+  document: DocumentContent;
+}
+
+export default function DocumentReportView({
+  fileName,
+  document,
+}: DocumentReportViewProps) {
+  const { meta, preview, truncated } = document;
+  const formatLabel = meta.format.toUpperCase();
+
+  const stats = [
+    { label: "Format", value: formatLabel },
+    { label: "Words", value: meta.wordCount.toLocaleString() },
+    { label: "Characters", value: meta.charCount.toLocaleString() },
+    {
+      label: "Pages",
+      value: meta.pageCount != null ? String(meta.pageCount) : "—",
+    },
+    {
+      label: "Headings",
+      value: String(meta.headings.length),
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <section
+        aria-label="Document metadata"
+        className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5"
+      >
+        {stats.map((item) => (
+          <div
+            key={item.label}
+            className="rounded-xl border border-[var(--line)] bg-[var(--surface)]/80 px-4 py-3"
+          >
+            <p className="text-xs uppercase tracking-[0.14em] text-[var(--muted)]">
+              {item.label}
+            </p>
+            <p className="mt-1 font-[family-name:var(--font-display)] text-2xl text-[var(--ink)]">
+              {item.value}
+            </p>
+          </div>
+        ))}
+      </section>
+
+      <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)]/90 p-5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="font-[family-name:var(--font-display)] text-2xl text-[var(--ink)]">
+              Document extract
+            </h2>
+            <p className="mt-1 text-sm text-[var(--muted)]">
+              {meta.title ? `“${meta.title}” · ` : ""}
+              {fileName}
+              {truncated ? " · text truncated for session storage" : ""}
+            </p>
+          </div>
+        </div>
+
+        {meta.headings.length > 0 && (
+          <div className="mt-5">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--accent-deep)]">
+              Detected headings
+            </h3>
+            <ul className="mt-2 flex flex-wrap gap-2">
+              {meta.headings.map((heading) => (
+                <li
+                  key={heading}
+                  className="rounded-lg border border-[var(--line)] bg-[var(--mist)]/40 px-2.5 py-1 text-xs text-[var(--ink)]"
+                >
+                  {heading}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <pre className="mt-5 max-h-[420px] overflow-auto whitespace-pre-wrap rounded-xl bg-[var(--mist)]/35 p-4 font-[family-name:var(--font-body)] text-sm leading-relaxed text-[var(--ink)]">
+          {preview || "No extractable text."}
+        </pre>
+      </section>
+    </div>
+  );
+}
