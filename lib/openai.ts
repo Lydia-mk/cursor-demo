@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import { analysisText } from "./documents";
+import { analysisText } from "./document-text";
 import { formatCurrency, formatNumber, formatPercent, formatRatio } from "./metrics";
 import type { AnalysisSummary, DocumentContent, ReportMetrics } from "./types";
 
@@ -33,6 +33,14 @@ function compactMetricsContext(metrics: ReportMetrics): string {
     {
       totals: {
         ...totals,
+        revenue:
+          totals.revenueCoverage === "complete" ? totals.revenue : null,
+        revenueNote:
+          totals.revenueCoverage === "partial"
+            ? "Revenue is incomplete across rows. Do not compute or cite blended/account ROAS."
+            : totals.revenueCoverage === "none"
+              ? "No revenue values in this report."
+              : undefined,
         spendLabel: formatCurrency(totals.spend),
         ctrLabel: formatPercent(totals.ctr),
         cpaLabel: formatCurrency(totals.cpa),

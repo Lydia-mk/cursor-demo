@@ -40,20 +40,30 @@ export function computeReportMetrics(rows: CampaignRow[]): ReportMetrics {
     .map((r) => r.revenue)
     .filter((v): v is number => v !== null);
   const hasAnyRevenue = revenueValues.length > 0;
+  const allRowsHaveRevenue =
+    rows.length > 0 && rows.every((r) => r.revenue !== null);
+  const revenueCoverage = allRowsHaveRevenue
+    ? "complete"
+    : hasAnyRevenue
+      ? "partial"
+      : "none";
   const revenue = hasAnyRevenue
     ? revenueValues.reduce((sum, v) => sum + v, 0)
     : null;
 
+  // Only blend ROAS when every row has revenue. Partial revenue over total
+  // spend is easy to misread as account ROAS.
   const totals: ReportTotals = {
     spend,
     impressions,
     clicks,
     conversions,
     revenue,
+    revenueCoverage,
     ctr: safeRatio(clicks, impressions),
     cpc: safeRatio(spend, clicks),
     cpa: safeRatio(spend, conversions),
-    roas: hasAnyRevenue && spend > 0 ? (revenue ?? 0) / spend : null,
+    roas: allRowsHaveRevenue ? safeRatio(revenue ?? 0, spend) : null,
     campaignCount: rows.length,
   };
 

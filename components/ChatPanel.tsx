@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { apiHeaders } from "@/lib/api-client";
 import type {
   CampaignRow,
   ChatMessage,
@@ -35,6 +36,7 @@ export default function ChatPanel({
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const examples = kind === "document" ? DOC_EXAMPLES : CSV_EXAMPLES;
   const canAsk =
@@ -45,6 +47,7 @@ export default function ChatPanel({
     if (!trimmed || loading) return;
 
     setError(null);
+    setNotice(null);
     setLoading(true);
     setMessages((prev) => [...prev, { role: "user", content: trimmed }]);
     setInput("");
@@ -57,15 +60,22 @@ export default function ChatPanel({
 
       const res = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(body),
       });
       const data = (await res.json()) as {
         answer?: string;
         error?: string;
+        warning?: string;
+        source?: "openai" | "heuristic";
       };
       if (!res.ok || !data.answer) {
         throw new Error(data.error || "Chat failed.");
+      }
+      if (data.warning === "openai_fallback") {
+        setNotice(
+          "OpenAI was unavailable — answering with local heuristics instead."
+        );
       }
       setMessages((prev) => [
         ...prev,
@@ -74,13 +84,6 @@ export default function ChatPanel({
     } catch (err) {
       const message = err instanceof Error ? err.message : "Chat failed.";
       setError(message);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: `Sorry — I couldn't answer that (${message}).`,
-        },
-      ]);
     } finally {
       setLoading(false);
     }
@@ -151,6 +154,11 @@ export default function ChatPanel({
       {error && (
         <p className="mt-3 text-xs text-red-700" role="alert">
           {error}
+        </p>
+      )}
+      {notice && (
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+          {notice}
         </p>
       )}
 

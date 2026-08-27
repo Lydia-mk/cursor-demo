@@ -24,6 +24,10 @@ export default function ReportPage() {
     setReport((prev) => (prev ? { ...prev, summary } : prev));
   };
 
+  const onReportChange = (next: ReportState) => {
+    setReport(next);
+  };
+
   const reset = () => {
     clearReportState();
     setReport(null);
@@ -89,6 +93,14 @@ export default function ReportPage() {
         </button>
       </header>
 
+      {!isDocument && <ReportNotices report={report} />}
+      {isDocument && report.document.truncated && (
+        <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+          Extracted text was shortened to fit browser storage. Chat and summary
+          use the stored extract, not the original file.
+        </p>
+      )}
+
       {isDocument ? (
         <div className="animate-rise-delay mt-6">
           <DocumentReportView
@@ -124,6 +136,7 @@ export default function ReportPage() {
               document={report.document}
               summary={report.summary}
               onSummary={onSummary}
+              onReportChange={onReportChange}
             />
             <ChatPanel kind="document" document={report.document} />
           </>
@@ -134,11 +147,39 @@ export default function ReportPage() {
               rows={report.rows}
               summary={report.summary}
               onSummary={onSummary}
+              onReportChange={onReportChange}
             />
             <ChatPanel kind="csv" rows={report.rows} />
           </>
         )}
       </div>
     </main>
+  );
+}
+
+function ReportNotices({
+  report,
+}: {
+  report: Extract<ReportState, { kind: "csv" }>;
+}) {
+  const notices: string[] = [...(report.warnings ?? [])];
+  if (report.truncated && !notices.some((n) => n.startsWith("Kept "))) {
+    const original = report.originalCampaignCount ?? report.rows.length;
+    notices.unshift(
+      `Kept ${report.rows.length} of ${original} campaigns to fit browser storage. Metrics match this subset.`
+    );
+  }
+  if (notices.length === 0) return null;
+  return (
+    <ul className="mt-4 space-y-2">
+      {notices.map((notice) => (
+        <li
+          key={notice}
+          className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950"
+        >
+          {notice}
+        </li>
+      ))}
+    </ul>
   );
 }

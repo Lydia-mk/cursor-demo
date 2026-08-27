@@ -1,15 +1,20 @@
 import { NextResponse } from "next/server";
+import { guardApiRequest, publicErrorMessage } from "@/lib/api-guard";
 import { parseCsvText } from "@/lib/csv";
 import {
   extractDocumentFromBuffer,
   extractDocumentFromFile,
 } from "@/lib/documents";
+import { formatBytes, MAX_CAMPAIGN_ROWS, MAX_UPLOAD_BYTES } from "@/lib/limits";
 import { computeReportMetrics } from "@/lib/metrics";
 import { isCsvFileName, isSupportedUpload } from "@/lib/upload";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
+  const blocked = guardApiRequest(request, "parse");
+  if (blocked) return blocked;
+
   try {
     const contentType = request.headers.get("content-type") || "";
 
@@ -22,6 +27,15 @@ export async function POST(request: Request) {
       };
 
       if (body.text?.trim() && body.fileName && !isCsvFileName(body.fileName)) {
+        const byteLength = Buffer.byteLength(body.text, "utf8");
+        if (byteLength > MAX_UPLOAD_BYTES) {
+          return NextResponse.json(
+            {
+              error: `Payload too large. Max size is ${formatBytes(MAX_UPLOAD_BYTES)}.`,
+            },
+            { status: 413 }
+          );
+        }
         const buffer = Buffer.from(body.text, "utf8");
         const document = await extractDocumentFromBuffer(body.fileName, buffer);
         return NextResponse.json({
@@ -37,6 +51,17 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
+
+      const csvBytes = Buffer.byteLength(body.csvText, "utf8");
+      if (csvBytes > MAX_UPLOAD_BYTES) {
+        return NextResponse.json(
+          {
+            error: `Payload too large. Max size is ${formatBytes(MAX_UPLOAD_BYTES)}.`,
+          },
+          { status: 413 }
+        );
+      }
+
       const fileName = body.fileName || "upload.csv";
       return parseCsvResponse(body.csvText, fileName);
     }
@@ -47,6 +72,15 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "Upload a file under the 'file' field." },
         { status: 400 }
+      );
+    }
+
+    if (typeof file.size === "number" && file.size > MAX_UPLOAD_BYTES) {
+      return NextResponse.json(
+        {
+          error: `File too large. Max size is ${formatBytes(MAX_UPLOAD_BYTES)}.`,
+        },
+        { status: 413 }
       );
     }
 
@@ -73,9 +107,10 @@ export async function POST(request: Request) {
       document,
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to parse upload.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: publicErrorMessage(error, "Failed to parse upload.") },
+      { status: 500 }
+    );
   }
 }
 
@@ -92,15 +127,35 @@ function parseCsvResponse(csvText: string, fileName: string) {
     );
   }
 
-  const metrics = computeReportMetrics(parsed.rows);
+  let rows = parsed.rows;
+  const warnings = [...parsed.warnings];
+  if (rows.length > MAX_CAMPAIGN_ROWS) {
+    warnings.push(
+      `Only the first ${MAX_CAMPAIGN_ROWS.toLocaleString()} rows were kept (upload had ${parsed.rows.length.toLocaleString()}).`
+    );
+    rows = rows.slice(0, MAX_CAMPAIGN_ROWS);
+  }
+
+  const metrics = computeReportMetrics(rows);
+  const partialRevenue = Boolean(
+    parsed.columnMap.revenue &&
+      rows.some((r) => r.revenue === null) &&
+      rows.some((r) => r.revenue !== null)
+  );
+
+  if (partialRevenue) {
+    warnings.push(
+      "Some rows are missing revenue — blended ROAS is hidden until every row has a value. Per-campaign ROAS still shows where revenue exists."
+    );
+  }
 
   return NextResponse.json({
     kind: "csv" as const,
     fileName,
-    rows: parsed.rows,
+    rows,
     columnMap: parsed.columnMap,
     errors: parsed.errors,
-    warnings: parsed.warnings,
+    warnings,
     metrics,
   });
 }

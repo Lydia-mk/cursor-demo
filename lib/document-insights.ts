@@ -1,4 +1,4 @@
-import { analysisText, countWords } from "./documents";
+import { analysisText, countWords } from "./document-text";
 import type { AnalysisSummary, DocumentContent } from "./types";
 
 const MARKETING_KEYWORDS: { key: string; label: string; pattern: RegExp }[] = [
@@ -60,14 +60,16 @@ export function buildHeuristicDocumentSummary(
 ): AnalysisSummary {
   const text = analysisText(document);
   const { meta } = document;
+  const headings = meta.headings ?? [];
   const hits = keywordHits(text);
-  const formatLabel = meta.format.toUpperCase();
+  const formatLabel = String(meta.format ?? "txt").toUpperCase();
+  const analyzedWords = countWords(text);
 
   const keyMetrics = [
-    `${formatLabel} document · ${meta.wordCount.toLocaleString()} words · ${meta.charCount.toLocaleString()} characters`,
+    `${formatLabel} document · ${analyzedWords.toLocaleString()} words in the analyzed extract · ${text.length.toLocaleString()} characters`,
     meta.pageCount
       ? `${meta.pageCount} page${meta.pageCount === 1 ? "" : "s"} detected`
-      : `${meta.headings.length || 0} heading${meta.headings.length === 1 ? "" : "s"} detected`,
+      : `${headings.length || 0} heading${headings.length === 1 ? "" : "s"} detected`,
     hits.length
       ? `Marketing keyword hits: ${hits
           .slice(0, 5)
@@ -80,9 +82,9 @@ export function buildHeuristicDocumentSummary(
   if (meta.title) {
     trends.push(`Document appears focused on “${meta.title}”.`);
   }
-  if (meta.wordCount < 120) {
+  if (analyzedWords < 120) {
     trends.push("Extract is short — insights will be limited until more content is available.");
-  } else if (meta.wordCount > 2500) {
+  } else if (analyzedWords > 2500) {
     trends.push("Long-form document; summary focuses on headings and marketing keyword clusters.");
   } else {
     trends.push("Mid-length brief suitable for a quick marketing read-through.");
@@ -93,7 +95,7 @@ export function buildHeuristicDocumentSummary(
     );
   }
 
-  const campaignInsights = meta.headings.slice(0, 6).map((h) => `Section: ${h}`);
+  const campaignInsights = headings.slice(0, 6).map((h) => `Section: ${h}`);
   if (campaignInsights.length === 0) {
     campaignInsights.push(
       `Opening: ${firstSentences(text, 1).slice(0, 220)}${text.length > 220 ? "…" : ""}`
@@ -117,9 +119,9 @@ export function buildHeuristicDocumentSummary(
       "Cross-check KPI mentions in this doc against live platform numbers before reallocating spend."
     );
   }
-  if (meta.headings.length >= 3) {
+  if (headings.length >= 3) {
     recommendations.push(
-      `Use the section structure (${meta.headings.slice(0, 3).join(" · ")}) as an outline for stakeholder follow-ups.`
+      `Use the section structure (${headings.slice(0, 3).join(" · ")}) as an outline for stakeholder follow-ups.`
     );
   }
   if (recommendations.length === 0) {
@@ -167,6 +169,7 @@ export function answerHeuristicDocumentChat(
   const q = question.toLowerCase();
   const text = analysisText(document);
   const { meta } = document;
+  const headings = meta.headings ?? [];
   const hits = keywordHits(text);
   const words = countWords(text);
 
@@ -200,10 +203,10 @@ export function answerHeuristicDocumentChat(
     q.includes("outline") ||
     q.includes("structure")
   ) {
-    if (meta.headings.length === 0) {
+    if (headings.length === 0) {
       return "No clear headings were detected in the extract. Try asking for a summary or for specific keywords like budget or CPA.";
     }
-    return `Detected sections:\n${meta.headings.map((h) => `• ${h}`).join("\n")}`;
+    return `Detected sections:\n${headings.map((h) => `• ${h}`).join("\n")}`;
   }
 
   if (

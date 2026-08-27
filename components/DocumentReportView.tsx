@@ -12,7 +12,8 @@ export default function DocumentReportView({
   document,
 }: DocumentReportViewProps) {
   const { meta, preview, truncated } = document;
-  const formatLabel = meta.format.toUpperCase();
+  const formatLabel = String(meta.format ?? "txt").toUpperCase();
+  const headings = meta.headings ?? [];
 
   const stats = [
     { label: "Format", value: formatLabel },
@@ -24,7 +25,7 @@ export default function DocumentReportView({
     },
     {
       label: "Headings",
-      value: String(meta.headings.length),
+      value: String(headings.length),
     },
   ];
 
@@ -63,13 +64,13 @@ export default function DocumentReportView({
           </div>
         </div>
 
-        {meta.headings.length > 0 && (
+        {headings.length > 0 && (
           <div className="mt-5">
             <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--accent-deep)]">
               Detected headings
             </h3>
             <ul className="mt-2 flex flex-wrap gap-2">
-              {meta.headings.map((heading) => (
+              {headings.map((heading) => (
                 <li
                   key={heading}
                   className="rounded-lg border border-[var(--line)] bg-[var(--mist)]/40 px-2.5 py-1 text-xs text-[var(--ink)]"

@@ -46,12 +46,16 @@ export interface CampaignMetrics {
   roas: number | null;
 }
 
+export type RevenueCoverage = "complete" | "partial" | "none";
+
 export interface ReportTotals {
   spend: number;
   impressions: number;
   clicks: number;
   conversions: number;
   revenue: number | null;
+  /** complete = every row has revenue; partial = some rows; none = no revenue values. */
+  revenueCoverage: RevenueCoverage;
   ctr: number | null;
   cpc: number | null;
   cpa: number | null;
@@ -105,6 +109,10 @@ export interface CsvReportState {
   metrics: ReportMetrics;
   summary: AnalysisSummary | null;
   createdAt: string;
+  warnings?: string[];
+  /** True when sessionStorage could not hold the full row set. */
+  truncated?: boolean;
+  originalCampaignCount?: number;
 }
 
 export interface DocumentReportState {

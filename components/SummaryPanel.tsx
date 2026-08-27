@@ -1,13 +1,18 @@
 "use client";
 
 import { useState } from "react";
+import { apiHeaders } from "@/lib/api-client";
 import type {
   AnalysisSummary,
   CampaignRow,
   DocumentContent,
   ReportKind,
+  ReportState,
 } from "@/lib/types";
 import { updateReportSummary } from "@/lib/report-storage";
+
+const OPENAI_FALLBACK_NOTICE =
+  "OpenAI was unavailable — showing local heuristic summary instead.";
 
 interface SummaryPanelProps {
   kind: ReportKind;
@@ -15,6 +20,7 @@ interface SummaryPanelProps {
   document?: DocumentContent;
   summary: AnalysisSummary | null;
   onSummary: (summary: AnalysisSummary) => void;
+  onReportChange?: (report: ReportState) => void;
 }
 
 export default function SummaryPanel({
@@ -23,15 +29,18 @@ export default function SummaryPanel({
   document,
   summary,
   onSummary,
+  onReportChange,
 }: SummaryPanelProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const canGenerate =
     kind === "csv" ? rows.length > 0 : Boolean(document?.text?.trim());
 
   const generate = async () => {
     setLoading(true);
     setError(null);
+    setNotice(null);
     try {
       const body =
         kind === "document"
@@ -40,7 +49,7 @@ export default function SummaryPanel({
 
       const res = await fetch("/api/analyze", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(body),
       });
       const data = (await res.json()) as {
@@ -51,8 +60,23 @@ export default function SummaryPanel({
       if (!res.ok || !data.summary) {
         throw new Error(data.error || "Analyze failed.");
       }
-      updateReportSummary(data.summary);
-      onSummary(data.summary);
+      const saved = updateReportSummary(data.summary);
+      if (saved.ok) {
+        onReportChange?.(saved.state);
+        if (!onReportChange) onSummary(data.summary);
+      } else {
+        onSummary(data.summary);
+        setError(
+          "Could not save this summary to browser storage. It will disappear if you refresh."
+        );
+      }
+      if (data.warning === "openai_fallback") {
+        setNotice(OPENAI_FALLBACK_NOTICE);
+      } else if (saved.ok && saved.truncated) {
+        setNotice(
+          "Browser storage was full, so the stored campaign list was shortened. Metrics now match that subset."
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Analyze failed.");
     } finally {
@@ -89,6 +113,11 @@ export default function SummaryPanel({
       {error && (
         <p className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
           {error}
+        </p>
+      )}
+      {notice && (
+        <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+          {notice}
         </p>
       )}
 

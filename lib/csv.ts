@@ -7,35 +7,48 @@ import type {
   ParseResult,
 } from "./types";
 
+/** Aliases ordered most-specific → least-specific within each field. */
 const ALIASES: Record<CanonicalField, string[]> = {
-  campaign: ["campaign", "campaign name", "campaign_name", "name", "ad set", "adset"],
-  spend: ["spend", "cost", "amount spent", "amount_spent", "total spend", "ad spend"],
+  campaign: ["campaign name", "campaign", "ad set", "adset", "name"],
+  spend: ["amount spent", "total spend", "ad spend", "spend", "cost"],
   impressions: ["impressions", "imps", "impr"],
-  clicks: ["clicks", "link clicks", "link_clicks", "all clicks"],
-  conversions: ["conversions", "conv", "conv.", "purchases", "leads", "results"],
+  clicks: ["link clicks", "all clicks", "clicks"],
+  conversions: ["conversions", "conv", "purchases", "leads", "results"],
   revenue: [
-    "revenue",
-    "conv. value",
-    "conv value",
     "conversion value",
+    "conv value",
     "purchase value",
+    "revenue",
     "sales",
   ],
 };
 
 function normalizeHeader(header: string): string {
-  return header.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  return header
+    .trim()
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[._-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function mapColumns(headers: string[]): ColumnMap {
   const map: ColumnMap = {};
   const normalized = headers.map((h) => ({ raw: h, key: normalizeHeader(h) }));
+  const claimed = new Set<string>();
 
   (Object.keys(ALIASES) as CanonicalField[]).forEach((field) => {
-    const aliases = ALIASES[field];
-    const match = normalized.find((h) => aliases.includes(h.key));
-    if (match) {
-      map[field] = match.raw;
+    // Prefer the most specific alias that matches an unclaimed header.
+    for (const alias of ALIASES[field]) {
+      const match = normalized.find(
+        (h) => h.key === alias && !claimed.has(h.raw)
+      );
+      if (match) {
+        map[field] = match.raw;
+        claimed.add(match.raw);
+        break;
+      }
     }
   });
 

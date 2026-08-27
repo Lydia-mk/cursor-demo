@@ -2,6 +2,8 @@
 
 import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { apiHeaders } from "@/lib/api-client";
+import { formatBytes, MAX_UPLOAD_BYTES } from "@/lib/limits";
 import { isSupportedUpload } from "@/lib/upload";
 import { saveReportState } from "@/lib/report-storage";
 import type {
@@ -38,30 +40,45 @@ export default function UploadZone({ variant = "hero" }: UploadZoneProps) {
   const persistAndGo = useCallback(
     (data: ParseResponse) => {
       if (data.kind === "document" && data.document) {
-        saveReportState({
-          kind: "document",
-          fileName: data.fileName,
-          document: data.document,
-          summary: null,
-          createdAt: new Date().toISOString(),
-        });
-        router.push("/report");
-        return;
-      }
-
-      if (!data.rows?.length || !data.metrics) {
-        throw new Error(data.error || "Failed to parse upload.");
-      }
-
-      saveReportState({
-        kind: "csv",
+      const saved = saveReportState({
+        kind: "document",
         fileName: data.fileName,
-        rows: data.rows,
-        columnMap: data.columnMap ?? {},
-        metrics: data.metrics,
+        document: data.document,
         summary: null,
         createdAt: new Date().toISOString(),
       });
+      if (!saved.ok) {
+        throw new Error(
+          saved.reason === "unavailable"
+            ? "Browser storage is unavailable. Try a different browser, or turn off private mode."
+            : "Browser storage is full. Try a smaller file, or clear this site’s session data."
+        );
+      }
+      router.push("/report");
+      return;
+    }
+
+    if (!data.rows?.length || !data.metrics) {
+      throw new Error(data.error || "Failed to parse upload.");
+    }
+
+    const saved = saveReportState({
+      kind: "csv",
+      fileName: data.fileName,
+      rows: data.rows,
+      columnMap: data.columnMap ?? {},
+      metrics: data.metrics,
+      summary: null,
+      createdAt: new Date().toISOString(),
+      warnings: data.warnings ?? [],
+    });
+    if (!saved.ok) {
+      throw new Error(
+        saved.reason === "unavailable"
+          ? "Browser storage is unavailable. Try a different browser, or turn off private mode."
+          : "Browser storage is full. Try a smaller CSV, or clear this site’s session data."
+      );
+    }
       router.push("/report");
     },
     [router]
@@ -72,9 +89,18 @@ export default function UploadZone({ variant = "hero" }: UploadZoneProps) {
       setLoading(true);
       setError(null);
       try {
+        if (file.size > MAX_UPLOAD_BYTES) {
+          throw new Error(
+            `File too large. Max size is ${formatBytes(MAX_UPLOAD_BYTES)}.`
+          );
+        }
         const form = new FormData();
         form.append("file", file);
-        const res = await fetch("/api/parse", { method: "POST", body: form });
+        const res = await fetch("/api/parse", {
+          method: "POST",
+          headers: apiHeaders(),
+          body: form,
+        });
         const data = (await res.json()) as ParseResponse;
         if (!res.ok) {
           const detail =
@@ -100,7 +126,7 @@ export default function UploadZone({ variant = "hero" }: UploadZoneProps) {
       const csvText = await sampleRes.text();
       const res = await fetch("/api/parse", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           csvText,
           fileName: "sample-campaigns.csv",
@@ -127,7 +153,7 @@ export default function UploadZone({ variant = "hero" }: UploadZoneProps) {
       const text = await sampleRes.text();
       const res = await fetch("/api/parse", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           text,
           fileName: "sample-brief.md",
@@ -203,7 +229,7 @@ export default function UploadZone({ variant = "hero" }: UploadZoneProps) {
         </p>
         <p className="mt-2 text-sm text-[var(--muted)]">
           CSV for campaign metrics · PDF, Markdown, Word, or text for document
-          briefs.
+          briefs. Max {formatBytes(MAX_UPLOAD_BYTES)}.
         </p>
         <div className="mt-5 flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center rounded-lg bg-[var(--ink)] px-4 py-2 text-sm font-medium text-[var(--cream)]">

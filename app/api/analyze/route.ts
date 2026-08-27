@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { guardApiRequest, publicErrorMessage } from "@/lib/api-guard";
 import { buildHeuristicDocumentSummary } from "@/lib/document-insights";
+import { normalizeDocumentContent } from "@/lib/document-text";
 import { buildHeuristicSummary } from "@/lib/insights";
 import { computeReportMetrics } from "@/lib/metrics";
 import {
@@ -7,56 +9,60 @@ import {
   generateOpenAISummary,
   hasOpenAIKey,
 } from "@/lib/openai";
-import type { CampaignRow, DocumentContent } from "@/lib/types";
+import { normalizeCampaignRows } from "@/lib/validate-rows";
+import type { DocumentContent } from "@/lib/types";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
+  const blocked = guardApiRequest(request, "analyze");
+  if (blocked) return blocked;
+
   try {
     const body = (await request.json()) as {
       kind?: "csv" | "document";
-      rows?: CampaignRow[];
-      document?: DocumentContent;
+      rows?: unknown;
+      document?: unknown;
     };
 
     const kind =
       body.kind ??
-      (body.document ? "document" : body.rows?.length ? "csv" : undefined);
+      (body.document
+        ? "document"
+        : Array.isArray(body.rows)
+          ? "csv"
+          : undefined);
 
     if (kind === "document") {
-      if (!body.document?.text?.trim()) {
+      const normalizedDoc = normalizeDocumentContent(body.document);
+      if ("error" in normalizedDoc) {
+        const status = normalizedDoc.error.includes("too large") ? 413 : 400;
         return NextResponse.json(
-          { error: "Provide document content to analyze." },
-          { status: 400 }
+          { error: normalizedDoc.error },
+          { status }
         );
       }
-      return analyzeDocument(body.document);
+      return await analyzeDocument(normalizedDoc.document);
     }
 
-    if (!body.rows?.length) {
-      return NextResponse.json(
-        { error: "Provide campaign rows to analyze." },
-        { status: 400 }
-      );
+    const normalized = normalizeCampaignRows(body.rows);
+    if ("error" in normalized) {
+      return NextResponse.json({ error: normalized.error }, { status: 400 });
     }
 
-    const metrics = computeReportMetrics(body.rows);
+    const metrics = computeReportMetrics(normalized.rows);
 
     if (hasOpenAIKey()) {
       try {
         const summary = await generateOpenAISummary(metrics);
         return NextResponse.json({ summary, metrics });
       } catch (error) {
+        console.error("OpenAI analyze failed:", error);
         const summary = buildHeuristicSummary(metrics);
-        const message =
-          error instanceof Error ? error.message : "OpenAI analyze failed";
         return NextResponse.json({
-          summary: {
-            ...summary,
-            executiveSummary: `${summary.executiveSummary} (Fell back to local insights after OpenAI error: ${message})`,
-          },
+          summary,
           metrics,
-          warning: message,
+          warning: "openai_fallback",
         });
       }
     }
@@ -64,9 +70,10 @@ export async function POST(request: Request) {
     const summary = buildHeuristicSummary(metrics);
     return NextResponse.json({ summary, metrics });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to analyze report.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: publicErrorMessage(error, "Failed to analyze report.") },
+      { status: 500 }
+    );
   }
 }
 
@@ -76,15 +83,11 @@ async function analyzeDocument(document: DocumentContent) {
       const summary = await generateOpenAIDocumentSummary(document);
       return NextResponse.json({ summary });
     } catch (error) {
+      console.error("OpenAI document analyze failed:", error);
       const summary = buildHeuristicDocumentSummary(document);
-      const message =
-        error instanceof Error ? error.message : "OpenAI analyze failed";
       return NextResponse.json({
-        summary: {
-          ...summary,
-          executiveSummary: `${summary.executiveSummary} (Fell back to local insights after OpenAI error: ${message})`,
-        },
-        warning: message,
+        summary,
+        warning: "openai_fallback",
       });
     }
   }

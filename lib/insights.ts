@@ -1,5 +1,28 @@
-import type { AnalysisSummary, ReportMetrics } from "./types";
+import type {
+  AnalysisSummary,
+  ReportMetrics,
+  ReportTotals,
+  RevenueCoverage,
+} from "./types";
 import { formatCurrency, formatPercent, formatRatio } from "./metrics";
+
+function revenueCoverage(totals: ReportTotals): RevenueCoverage {
+  if (totals.revenueCoverage) return totals.revenueCoverage;
+  if (totals.roas !== null) return "complete";
+  if (totals.revenue != null) return "partial";
+  return "none";
+}
+
+function revenueKeyMetric(totals: ReportTotals): string {
+  const coverage = revenueCoverage(totals);
+  if (coverage === "complete" && totals.roas !== null) {
+    return `Blended ROAS ${formatRatio(totals.roas)} on ${formatCurrency(totals.revenue)} revenue`;
+  }
+  if (coverage === "partial") {
+    return `${formatNumberSafe(totals.conversions)} conversions · ${formatCurrency(totals.revenue)} partial revenue (blended ROAS hidden until every row has a value)`;
+  }
+  return `${formatNumberSafe(totals.conversions)} conversions with no revenue column`;
+}
 
 function rankBy<T>(
   items: T[],
@@ -52,9 +75,7 @@ export function buildHeuristicSummary(metrics: ReportMetrics): AnalysisSummary {
   const keyMetrics = [
     `Total spend ${formatCurrency(totals.spend)} across ${totals.campaignCount} campaigns`,
     `CTR ${formatPercent(totals.ctr)} · CPC ${formatCurrency(totals.cpc)} · CPA ${formatCurrency(totals.cpa)}`,
-    totals.roas !== null
-      ? `Blended ROAS ${formatRatio(totals.roas)} on ${formatCurrency(totals.revenue)} revenue`
-      : `${formatNumberSafe(totals.conversions)} conversions with no revenue column`,
+    revenueKeyMetric(totals),
   ];
 
   const trends: string[] = [];
@@ -143,9 +164,11 @@ export function buildHeuristicSummary(metrics: ReportMetrics): AnalysisSummary {
 
   const executiveSummary = [
     `This report covers ${totals.campaignCount} campaigns with ${formatCurrency(totals.spend)} total spend`,
-    totals.roas !== null
+    revenueCoverage(totals) === "complete" && totals.roas !== null
       ? ` generating ${formatCurrency(totals.revenue)} revenue (${formatRatio(totals.roas)} ROAS)`
-      : ` driving ${formatNumberSafe(totals.conversions)} conversions`,
+      : revenueCoverage(totals) === "partial"
+        ? ` driving ${formatNumberSafe(totals.conversions)} conversions (${formatCurrency(totals.revenue)} partial revenue)`
+        : ` driving ${formatNumberSafe(totals.conversions)} conversions`,
     ` at a ${formatPercent(totals.ctr)} CTR and ${formatCurrency(totals.cpa)} CPA.`,
     bestCpa
       ? ` ${bestCpa.campaign} is the efficiency leader; ${
@@ -249,7 +272,9 @@ export function answerHeuristicChat(
       `Executive snapshot: ${formatCurrency(totals.spend)} spend → ${formatNumberSafe(totals.conversions)} conversions`,
       totals.roas !== null
         ? `at ${formatRatio(totals.roas)} ROAS (${formatCurrency(totals.revenue)} revenue).`
-        : `at ${formatCurrency(totals.cpa)} blended CPA.`,
+        : revenueCoverage(totals) === "partial"
+          ? `at ${formatCurrency(totals.cpa)} blended CPA, with incomplete revenue (${formatCurrency(totals.revenue)}).`
+          : `at ${formatCurrency(totals.cpa)} blended CPA.`,
       best
         ? ` Efficiency leader: ${best.campaign} (${formatCurrency(best.cpa)} CPA).`
         : "",
@@ -270,7 +295,11 @@ export function answerHeuristicChat(
   }
 
   if (q.includes("roas") || q.includes("revenue")) {
-    if (totals.roas === null) {
+    const coverage = revenueCoverage(totals);
+    if (coverage === "none" || totals.roas === null) {
+      if (coverage === "partial") {
+        return `Revenue is present on some rows (${formatCurrency(totals.revenue)} partial) but not all, so blended ROAS is hidden. Per-campaign ROAS still shows where revenue exists. Fill empty revenue cells and re-upload for an account ROAS.`;
+      }
       return "This report has no revenue column, so ROAS cannot be calculated. Re-upload with a Revenue / Conv. Value field for ROAS answers.";
     }
     const best = byRoas[0];
