@@ -485,7 +485,9 @@ function buildCards(
     });
   }
 
-  const scale = intel.classifications.find((c) => c.action === "scale");
+  const scale = intel.classifications.find(
+    (c) => c.action === "scale" && c.objective === "purchase"
+  ) ?? intel.classifications.find((c) => c.action === "scale");
   const protect = intel.classifications.find((c) => c.action === "protect");
   const winner = scale ?? protect;
   if (winner) {
@@ -631,22 +633,32 @@ export function compareBriefToCampaigns(
 
   const briefChannels = extract.channels.map((c) => c.toLowerCase());
   for (const ch of intel.channels) {
-    const mentioned = briefChannels.some((b) =>
-      namesOverlap(b, ch.channel)
-    );
+    const mentioned = briefChannels.some((b) => namesOverlap(b, ch.channel));
     if (!mentioned) continue;
-    const vsAccount =
-      ch.cpa !== null && metrics.totals.cpa !== null
-        ? ch.cpa <= metrics.totals.cpa
-        : null;
-    if (vsAccount === true) {
-      aligned.push(
-        `Brief highlights ${ch.channel}; the CSV agrees — CPA ${formatCurrency(ch.cpa)} vs blended ${formatCurrency(metrics.totals.cpa)}.`
-      );
-    } else if (vsAccount === false) {
-      tensions.push(
-        `Brief discusses ${ch.channel}, but CSV CPA is ${formatCurrency(ch.cpa)} vs blended ${formatCurrency(metrics.totals.cpa)}.`
-      );
+
+    if (ch.roas !== null && metrics.totals.roas !== null) {
+      if (ch.roas >= metrics.totals.roas * 0.95) {
+        aligned.push(
+          `Brief highlights ${ch.channel}; CSV agrees on efficiency — ROAS ${formatRatio(ch.roas)} vs blended ${formatRatio(metrics.totals.roas)}.`
+        );
+      } else if (ch.roas < metrics.totals.roas * 0.7) {
+        tensions.push(
+          `Brief discusses ${ch.channel}, but CSV ROAS is ${formatRatio(ch.roas)} vs blended ${formatRatio(metrics.totals.roas)} (CPA ${formatCurrency(ch.cpa)}).`
+        );
+      }
+      continue;
+    }
+
+    if (ch.cpa !== null && metrics.totals.cpa !== null) {
+      if (ch.cpa <= metrics.totals.cpa * 1.15) {
+        aligned.push(
+          `Brief highlights ${ch.channel}; the CSV agrees — CPA ${formatCurrency(ch.cpa)} vs blended ${formatCurrency(metrics.totals.cpa)}.`
+        );
+      } else if (ch.cpa >= metrics.totals.cpa * 1.4) {
+        tensions.push(
+          `Brief discusses ${ch.channel}, but CSV CPA is ${formatCurrency(ch.cpa)} vs blended ${formatCurrency(metrics.totals.cpa)}.`
+        );
+      }
     }
   }
 

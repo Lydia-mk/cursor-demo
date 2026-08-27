@@ -65,6 +65,11 @@ export function buildHeuristicSummary(
   const pause = intel.classifications.filter((c) => c.action === "pause");
   const protect = intel.classifications.filter((c) => c.action === "protect");
   const test = intel.classifications.filter((c) => c.action === "test");
+  const purchaseScale =
+    scale.find((c) => c.objective === "purchase") ?? null;
+  const purchaseProtect =
+    protect.find((c) => c.objective === "purchase") ?? protect[0];
+  const headlineScale = purchaseScale ?? scale[0];
 
   const keyMetrics = [
     `Total spend ${formatCurrency(totals.spend)} across ${totals.campaignCount} campaigns`,
@@ -128,13 +133,17 @@ export function buildHeuristicSummary(
         ? ` / ${formatCurrency(move.estimatedRevenueDelta)} revenue`
         : "";
     recommendations.push(
-      `Reallocate ${formatCurrency(move.amount)} from ${move.from} to ${move.to} (${extra}${rev} if current ratios hold). ${move.caveat}`
+      `Reallocate ${formatCurrency(move.amount)} from ${move.from} to ${move.to} (${`${extra}${rev}`.trim()} if current ratios hold). ${move.caveat}`
     );
   });
   test.forEach((c) => recommendations.push(`Test: ${c.campaign} — ${c.reason}`));
-  if (protect[0] && scale[0] && protect[0].campaign !== scale[0].campaign) {
+  if (
+    purchaseProtect &&
+    headlineScale &&
+    purchaseProtect.campaign !== headlineScale.campaign
+  ) {
     recommendations.push(
-      `Hold ${protect[0].campaign} steady (already a large efficient line) and add budget to ${scale[0].campaign} first to reduce diminishing-returns risk.`
+      `Hold ${purchaseProtect.campaign} steady (already a large efficient line) and add budget to ${headlineScale.campaign} first to reduce diminishing-returns risk.`
     );
   }
   if (recommendations.length === 0) {
@@ -144,9 +153,9 @@ export function buildHeuristicSummary(
   }
 
   const nextActions = [
-    scale[0]
-      ? `Raise daily caps ~15% on ${scale[0].campaign} and hold CPA within 10% of ${formatCurrency(
-          campaigns.find((c) => c.campaign === scale[0].campaign)?.cpa ?? null
+    headlineScale
+      ? `Raise daily caps ~15% on ${headlineScale.campaign} and hold CPA within 10% of ${formatCurrency(
+          campaigns.find((c) => c.campaign === headlineScale.campaign)?.cpa ?? null
         )} for three days.`
       : "Flag any campaign whose CPA rises above 1.5× account average for creative refresh.",
     pause[0]
@@ -165,7 +174,7 @@ export function buildHeuristicSummary(
     ...intel.anomalies,
   ].slice(0, 6);
 
-  const winner = scale[0] ?? protect[0];
+  const winner = headlineScale ?? purchaseProtect;
   const risk = pause[0];
   const executiveSummary = [
     `This report covers ${totals.campaignCount} campaigns with ${formatCurrency(totals.spend)} spend`,

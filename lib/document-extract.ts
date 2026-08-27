@@ -64,8 +64,14 @@ function sentences(text: string): string[] {
     .replace(/\r\n/g, "\n")
     .split(/\n+/)
     .flatMap((line) => line.split(/(?<=[.!?])\s+/))
-    .map((s) => s.replace(/^[-*•]\s+/, "").replace(/\*\*/g, "").trim())
-    .filter((s) => s.length >= 12);
+    .map((s) =>
+      s
+        .replace(/^#{1,6}\s+/, "")
+        .replace(/^[-*•]\s+/, "")
+        .replace(/\*\*/g, "")
+        .trim()
+    )
+    .filter((s) => s.length >= 20 && s.split(/\s+/).length >= 5);
 }
 
 function snippetAround(text: string, index: number, radius = 110): string {
@@ -94,18 +100,27 @@ function extractNamedCampaigns(text: string): string[] {
   const names: string[] = [];
   const bold = text.matchAll(/\*\*([^*]{4,80})\*\*/g);
   for (const match of bold) {
-    const value = match[1].replace(/—.*$/, "").trim();
-    if (/campaign|prospect|retarget|launch|search|brand|promo|loyalty|video/i.test(value)) {
+    const value = match[1].replace(/—.*$/, "").replace(/:.*/, "").trim();
+    if (
+      /prospect|retarget|launch|search|brand|promo|loyalty|video|conquest|awareness|lookalike/i.test(
+        value
+      )
+    ) {
       names.push(value);
     }
   }
+  // Title-case names after "campaign/initiative" — do not use the `i` flag on
+  // [A-Z] (in JS it would also match lowercase and scoop up "campaign notes").
   const labeled = text.matchAll(
-    /(?:campaign|ad set|initiative)\s+["“]?([A-Z][A-Za-z0-9 &/+-]{3,60})/gi
+    /(?:[Cc]ampaign|[Aa]d sets?|[Ii]nitiative)\s+["“']([A-Z][A-Za-z0-9 &/+-]{3,60})/g
   );
   for (const match of labeled) {
     names.push(match[1].trim());
   }
-  return unique(names, 8);
+  return unique(
+    names.filter((name) => !/^(csv|notes|metrics|export)\b/i.test(name)),
+    8
+  );
 }
 
 export function extractDocumentIntelligence(document: DocumentContent): DocumentExtract {
@@ -152,6 +167,7 @@ export function extractDocumentIntelligence(document: DocumentContent): Document
         s
       )
     )
+    .filter((s) => !/^(context|budget posture|kpi|campaign notes|recommendations|next actions)\b/i.test(s))
     .slice(0, 8)
     .map((claim) => ({
       claim: claim.slice(0, 220),
