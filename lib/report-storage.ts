@@ -9,6 +9,8 @@ import type {
 } from "./types";
 
 export const REPORT_STORAGE_KEY = "mih-report-v1";
+export const COMPANION_CSV_KEY = "mih-companion-csv-v1";
+export const COMPANION_DOC_KEY = "mih-companion-document-v1";
 
 export type SaveReportResult =
   | { ok: true; state: ReportState; truncated: boolean }
@@ -33,7 +35,7 @@ function normalizeReportState(raw: ReportState | LegacyReportState): ReportState
     fileName: csv.fileName,
     rows: csv.rows,
     columnMap: csv.columnMap ?? {},
-    metrics: csv.metrics,
+    metrics: computeReportMetrics(csv.rows),
     summary: csv.summary ?? null,
     createdAt: csv.createdAt ?? new Date().toISOString(),
     warnings: "warnings" in csv && Array.isArray(csv.warnings) ? csv.warnings : [],
@@ -98,33 +100,51 @@ function shrinkDocumentForStorage(
   };
 }
 
+function companionKey(kind: ReportState["kind"]): string {
+  return kind === "csv" ? COMPANION_CSV_KEY : COMPANION_DOC_KEY;
+}
+
+function saveKindSlot(state: ReportState): void {
+  const key = companionKey(state.kind);
+  try {
+    sessionStorage.setItem(key, JSON.stringify(state));
+  } catch {
+    // Comparison is optional; quota should not fail the active report.
+  }
+}
+
 export function saveReportState(state: ReportState): SaveReportResult {
   if (typeof window === "undefined") {
     return { ok: false, reason: "unavailable" };
   }
 
+  const persist = (next: ReportState, truncated: boolean): SaveReportResult => {
+    saveKindSlot(next);
+    return { ok: true, state: next, truncated };
+  };
+
   const full = JSON.stringify(state);
   if (trySet(full)) {
-    return { ok: true, state, truncated: false };
+    return persist(state, false);
   }
 
   // Quota exceeded — retry with a shorter payload.
   if (state.kind === "document") {
     const shortened = shrinkDocumentForStorage(state);
     if (trySet(JSON.stringify(shortened))) {
-      return { ok: true, state: shortened, truncated: true };
+      return persist(shortened, true);
     }
     return { ok: false, reason: "quota" };
   }
 
   const shrunk = shrinkCsvForStorage(state, CSV_STORAGE_ROWS);
   if (trySet(JSON.stringify(shrunk))) {
-    return { ok: true, state: shrunk, truncated: true };
+    return persist(shrunk, true);
   }
 
   const metricsOnly = shrinkCsvForStorage(shrunk, CSV_STORAGE_MIN_ROWS);
   if (trySet(JSON.stringify(metricsOnly))) {
-    return { ok: true, state: metricsOnly, truncated: true };
+    return persist(metricsOnly, true);
   }
 
   return { ok: false, reason: "quota" };
@@ -139,6 +159,27 @@ export function loadReportState(): ReportState | null {
   } catch {
     return null;
   }
+}
+
+function loadKindSlot(kind: ReportState["kind"]): ReportState | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(companionKey(kind));
+    if (!raw) return null;
+    return normalizeReportState(JSON.parse(raw) as ReportState | LegacyReportState);
+  } catch {
+    return null;
+  }
+}
+
+/** Last report of the other kind in this session, for brief-vs-CSV comparison. */
+export function loadCompanionReport(
+  activeKind: ReportState["kind"]
+): ReportState | null {
+  const other: ReportState["kind"] = activeKind === "csv" ? "document" : "csv";
+  const companion = loadKindSlot(other);
+  if (!companion || companion.kind === activeKind) return null;
+  return companion;
 }
 
 export function clearReportState(): void {

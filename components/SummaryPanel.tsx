@@ -18,6 +18,7 @@ interface SummaryPanelProps {
   kind: ReportKind;
   rows?: CampaignRow[];
   document?: DocumentContent;
+  companion?: ReportState | null;
   summary: AnalysisSummary | null;
   onSummary: (summary: AnalysisSummary) => void;
   onReportChange?: (report: ReportState) => void;
@@ -27,6 +28,7 @@ export default function SummaryPanel({
   kind,
   rows = [],
   document,
+  companion = null,
   summary,
   onSummary,
   onReportChange,
@@ -42,10 +44,17 @@ export default function SummaryPanel({
     setError(null);
     setNotice(null);
     try {
+      const companionPayload =
+        companion?.kind === "csv"
+          ? { companionRows: companion.rows }
+          : companion?.kind === "document"
+            ? { companionDocument: companion.document }
+            : {};
+
       const body =
         kind === "document"
-          ? { kind: "document" as const, document }
-          : { kind: "csv" as const, rows };
+          ? { kind: "document" as const, document, ...companionPayload }
+          : { kind: "csv" as const, rows, ...companionPayload };
 
       const res = await fetch("/api/analyze", {
         method: "POST",
@@ -96,8 +105,8 @@ export default function SummaryPanel({
           </h2>
           <p className="mt-1 text-sm text-[var(--muted)]">
             {kind === "document"
-              ? "Themes, keyword signals, and next actions from the extracted text."
-              : "Trends, campaign callouts, and next actions from your numbers."}
+              ? "Goals, claims vs evidence, and next actions from the extracted text."
+              : "Efficiency, reallocations, and next actions from your numbers."}
           </p>
         </div>
         <button
@@ -137,11 +146,13 @@ export default function SummaryPanel({
             Source: {summary.source === "openai" ? "OpenAI" : "Local heuristics"}
           </p>
 
+          <ListBlock title="Flags" items={summary.flags ?? []} />
           <ListBlock title="Key metrics" items={summary.keyMetrics} />
           <ListBlock title="Trends" items={summary.trends} />
           <ListBlock title={insightsTitle} items={summary.campaignInsights} />
           <ListBlock title="Recommendations" items={summary.recommendations} />
           <ListBlock title="Next actions" items={summary.nextActions} />
+          <ListBlock title="Ask next" items={summary.followUps ?? []} />
         </div>
       )}
     </section>

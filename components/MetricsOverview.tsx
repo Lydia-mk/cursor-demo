@@ -17,6 +17,7 @@ export default function MetricsOverview({ totals }: MetricsOverviewProps) {
     { label: "Spend", value: formatCurrency(totals.spend) },
     { label: "Clicks", value: formatNumber(totals.clicks) },
     { label: "CTR", value: formatPercent(totals.ctr) },
+    { label: "CVR", value: formatPercent(totals.cvr) },
     { label: "Conversions", value: formatNumber(totals.conversions) },
     { label: "CPA", value: formatCurrency(totals.cpa) },
     {
@@ -26,7 +27,7 @@ export default function MetricsOverview({ totals }: MetricsOverviewProps) {
   ];
 
   return (
-    <section aria-label="Key metrics" className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+    <section aria-label="Key metrics" className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
       {items.map((item) => (
         <div
           key={item.label}

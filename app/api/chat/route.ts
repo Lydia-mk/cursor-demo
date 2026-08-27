@@ -11,9 +11,28 @@ import {
 } from "@/lib/openai";
 import { normalizeDocumentContent } from "@/lib/document-text";
 import { normalizeCampaignRows } from "@/lib/validate-rows";
-import type { DocumentContent } from "@/lib/types";
+import type { DocumentContent, ReportMetrics } from "@/lib/types";
 
 export const runtime = "nodejs";
+
+function optionalCompanion(body: {
+  companionRows?: unknown;
+  companionDocument?: unknown;
+}): { metrics?: ReportMetrics; document?: DocumentContent } {
+  if (body.companionDocument) {
+    const normalizedDoc = normalizeDocumentContent(body.companionDocument);
+    if (!("error" in normalizedDoc)) {
+      return { document: normalizedDoc.document };
+    }
+  }
+  if (body.companionRows) {
+    const normalized = normalizeCampaignRows(body.companionRows);
+    if (!("error" in normalized)) {
+      return { metrics: computeReportMetrics(normalized.rows) };
+    }
+  }
+  return {};
+}
 
 export async function POST(request: Request) {
   const blocked = guardApiRequest(request, "chat");
@@ -25,6 +44,8 @@ export async function POST(request: Request) {
       kind?: "csv" | "document";
       rows?: unknown;
       document?: unknown;
+      companionRows?: unknown;
+      companionDocument?: unknown;
     };
 
     const question = body.question?.trim();
@@ -51,6 +72,8 @@ export async function POST(request: Request) {
           ? "csv"
           : undefined);
 
+    const companion = optionalCompanion(body);
+
     if (kind === "document") {
       const normalizedDoc = normalizeDocumentContent(body.document);
       if ("error" in normalizedDoc) {
@@ -60,7 +83,11 @@ export async function POST(request: Request) {
           { status }
         );
       }
-      return await chatDocument(question, normalizedDoc.document);
+      return await chatDocument(
+        question,
+        normalizedDoc.document,
+        companion.metrics
+      );
     }
 
     const normalized = normalizeCampaignRows(body.rows);
@@ -72,21 +99,34 @@ export async function POST(request: Request) {
 
     if (hasOpenAIKey()) {
       try {
-        const answer = await generateOpenAIChatAnswer(question, metrics);
-        return NextResponse.json({ answer, source: "openai" as const });
+        const result = await generateOpenAIChatAnswer(
+          question,
+          metrics,
+          companion.document
+        );
+        return NextResponse.json({
+          answer: result.answer,
+          followUps: result.followUps,
+          source: "openai" as const,
+        });
       } catch (error) {
         console.error("OpenAI chat failed:", error);
-        const answer = answerHeuristicChat(question, metrics);
+        const result = answerHeuristicChat(question, metrics, companion.document);
         return NextResponse.json({
-          answer,
+          answer: result.answer,
+          followUps: result.followUps,
           source: "heuristic" as const,
           warning: "openai_fallback",
         });
       }
     }
 
-    const answer = answerHeuristicChat(question, metrics);
-    return NextResponse.json({ answer, source: "heuristic" as const });
+    const result = answerHeuristicChat(question, metrics, companion.document);
+    return NextResponse.json({
+      answer: result.answer,
+      followUps: result.followUps,
+      source: "heuristic" as const,
+    });
   } catch (error) {
     return NextResponse.json(
       { error: publicErrorMessage(error, "Failed to answer question.") },
@@ -95,22 +135,47 @@ export async function POST(request: Request) {
   }
 }
 
-async function chatDocument(question: string, document: DocumentContent) {
+async function chatDocument(
+  question: string,
+  document: DocumentContent,
+  companionMetrics?: ReportMetrics
+) {
   if (hasOpenAIKey()) {
     try {
-      const answer = await generateOpenAIDocumentChatAnswer(question, document);
-      return NextResponse.json({ answer, source: "openai" as const });
+      const result = await generateOpenAIDocumentChatAnswer(
+        question,
+        document,
+        companionMetrics
+      );
+      return NextResponse.json({
+        answer: result.answer,
+        followUps: result.followUps,
+        source: "openai" as const,
+      });
     } catch (error) {
       console.error("OpenAI document chat failed:", error);
-      const answer = answerHeuristicDocumentChat(question, document);
+      const result = answerHeuristicDocumentChat(
+        question,
+        document,
+        companionMetrics
+      );
       return NextResponse.json({
-        answer,
+        answer: result.answer,
+        followUps: result.followUps,
         source: "heuristic" as const,
         warning: "openai_fallback",
       });
     }
   }
 
-  const answer = answerHeuristicDocumentChat(question, document);
-  return NextResponse.json({ answer, source: "heuristic" as const });
+  const result = answerHeuristicDocumentChat(
+    question,
+    document,
+    companionMetrics
+  );
+  return NextResponse.json({
+    answer: result.answer,
+    followUps: result.followUps,
+    source: "heuristic" as const,
+  });
 }

@@ -6,6 +6,7 @@ import {
   extractDocumentFromFile,
 } from "@/lib/documents";
 import { formatBytes, MAX_CAMPAIGN_ROWS, MAX_UPLOAD_BYTES } from "@/lib/limits";
+import { collectIntegrityWarnings } from "@/lib/intelligence";
 import { computeReportMetrics } from "@/lib/metrics";
 import { isCsvFileName, isSupportedUpload } from "@/lib/upload";
 
@@ -137,6 +138,7 @@ function parseCsvResponse(csvText: string, fileName: string) {
   }
 
   const metrics = computeReportMetrics(rows);
+  warnings.push(...collectIntegrityWarnings(metrics.campaigns));
   const partialRevenue = Boolean(
     parsed.columnMap.revenue &&
       rows.some((r) => r.revenue === null) &&
@@ -146,6 +148,15 @@ function parseCsvResponse(csvText: string, fileName: string) {
   if (partialRevenue) {
     warnings.push(
       "Some rows are missing revenue — blended ROAS is hidden until every row has a value. Per-campaign ROAS still shows where revenue exists."
+    );
+  }
+
+  const zeroValueConverters = rows.filter(
+    (r) => r.conversions > 0 && r.revenue === 0
+  );
+  if (zeroValueConverters.length > 0) {
+    warnings.push(
+      `${zeroValueConverters.length} converting campaign${zeroValueConverters.length === 1 ? "" : "s"} have $0 conversion value — treat those lines as lead/app objectives and judge on CPA, not 0x ROAS.`
     );
   }
 

@@ -1,36 +1,42 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { apiHeaders } from "@/lib/api-client";
+import { computeReportMetrics } from "@/lib/metrics";
+import { buildIntelligence, suggestedCsvFollowUps } from "@/lib/intelligence";
+import { extractDocumentIntelligence, suggestedDocumentFollowUps } from "@/lib/document-extract";
 import type {
   CampaignRow,
   ChatMessage,
   DocumentContent,
   ReportKind,
+  ReportState,
 } from "@/lib/types";
 
-const CSV_EXAMPLES = [
-  "Where are we wasting budget?",
-  "Which campaigns should we increase spend on?",
+const CSV_FALLBACK_EXAMPLES = [
+  "Where should we reallocate budget this week?",
+  "Which campaigns should we pause or cap?",
   "Give me a CEO summary of this report.",
 ];
 
-const DOC_EXAMPLES = [
+const DOC_FALLBACK_EXAMPLES = [
   "What is this document about?",
-  "Which marketing KPIs are mentioned?",
-  "What recommendations or next actions stand out?",
+  "Which claims have numbers versus opinion?",
+  "How does this brief compare to the campaign CSV?",
 ];
 
 interface ChatPanelProps {
   kind: ReportKind;
   rows?: CampaignRow[];
   document?: DocumentContent;
+  companion?: ReportState | null;
 }
 
 export default function ChatPanel({
   kind,
   rows = [],
   document,
+  companion = null,
 }: ChatPanelProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
@@ -38,7 +44,16 @@ export default function ChatPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const examples = kind === "document" ? DOC_EXAMPLES : CSV_EXAMPLES;
+  const examples = useMemo(() => {
+    if (kind === "document" && document) {
+      return suggestedDocumentFollowUps(extractDocumentIntelligence(document));
+    }
+    if (kind === "csv" && rows.length) {
+      return suggestedCsvFollowUps(buildIntelligence(computeReportMetrics(rows)));
+    }
+    return kind === "document" ? DOC_FALLBACK_EXAMPLES : CSV_FALLBACK_EXAMPLES;
+  }, [kind, document, rows]);
+
   const canAsk =
     kind === "csv" ? rows.length > 0 : Boolean(document?.text?.trim());
 
@@ -53,10 +68,17 @@ export default function ChatPanel({
     setInput("");
 
     try {
+      const companionPayload =
+        companion?.kind === "csv"
+          ? { companionRows: companion.rows }
+          : companion?.kind === "document"
+            ? { companionDocument: companion.document }
+            : {};
+
       const body =
         kind === "document"
-          ? { kind: "document" as const, question: trimmed, document }
-          : { kind: "csv" as const, question: trimmed, rows };
+          ? { kind: "document" as const, question: trimmed, document, ...companionPayload }
+          : { kind: "csv" as const, question: trimmed, rows, ...companionPayload };
 
       const res = await fetch("/api/chat", {
         method: "POST",
@@ -65,6 +87,7 @@ export default function ChatPanel({
       });
       const data = (await res.json()) as {
         answer?: string;
+        followUps?: string[];
         error?: string;
         warning?: string;
         source?: "openai" | "heuristic";
@@ -79,7 +102,11 @@ export default function ChatPanel({
       }
       setMessages((prev) => [
         ...prev,
-        { role: "assistant", content: data.answer as string },
+        {
+          role: "assistant",
+          content: data.answer as string,
+          followUps: data.followUps ?? [],
+        },
       ]);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Chat failed.";
@@ -93,6 +120,10 @@ export default function ChatPanel({
     e.preventDefault();
     void ask(input);
   };
+
+  const lastFollowUps = [...messages]
+    .reverse()
+    .find((m) => m.role === "assistant" && m.followUps?.length)?.followUps;
 
   return (
     <section className="flex h-full min-h-[420px] flex-col rounded-2xl border border-[var(--line)] bg-[var(--surface)]/90 p-5">
@@ -125,8 +156,8 @@ export default function ChatPanel({
         {messages.length === 0 && (
           <p className="text-sm text-[var(--muted)]">
             {kind === "document"
-              ? "Try an example prompt, or ask about themes, headings, or KPI mentions."
-              : "Try an example prompt, or ask about CPA, ROAS, or budget moves."}
+              ? "Try an example prompt, or ask about goals, claims vs evidence, or the CSV in this session."
+              : "Try an example prompt, or ask about reallocations, funnel (CTR vs CVR), or a CEO summary."}
           </p>
         )}
         {messages.map((msg, idx) => (
@@ -151,6 +182,22 @@ export default function ChatPanel({
         )}
       </div>
 
+      {lastFollowUps && lastFollowUps.length > 0 && !loading && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {lastFollowUps.map((followUp) => (
+            <button
+              key={followUp}
+              type="button"
+              disabled={!canAsk}
+              onClick={() => void ask(followUp)}
+              className="rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-1.5 text-left text-xs text-[var(--accent-deep)] transition hover:border-[var(--accent)] disabled:opacity-50"
+            >
+              {followUp}
+            </button>
+          ))}
+        </div>
+      )}
+
       {error && (
         <p className="mt-3 text-xs text-red-700" role="alert">
           {error}
@@ -168,8 +215,8 @@ export default function ChatPanel({
           onChange={(e) => setInput(e.target.value)}
           placeholder={
             kind === "document"
-              ? "Ask about themes, KPIs, or recommendations…"
-              : "Ask about waste, scale, or a CEO brief…"
+              ? "Ask about goals, claims, or the CSV comparison…"
+              : "Ask about reallocations, pause list, or a CEO brief…"
           }
           disabled={loading || !canAsk}
           className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-white/70 px-3 py-2 text-sm text-[var(--ink)] outline-none ring-[var(--accent)] placeholder:text-[var(--muted)] focus:ring-2 disabled:opacity-50"
