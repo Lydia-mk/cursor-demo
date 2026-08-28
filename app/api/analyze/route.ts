@@ -10,9 +10,28 @@ import {
   hasOpenAIKey,
 } from "@/lib/openai";
 import { normalizeCampaignRows } from "@/lib/validate-rows";
-import type { DocumentContent } from "@/lib/types";
+import type { DocumentContent, ReportMetrics } from "@/lib/types";
 
 export const runtime = "nodejs";
+
+function optionalCompanion(body: {
+  companionRows?: unknown;
+  companionDocument?: unknown;
+}): { metrics?: ReportMetrics; document?: DocumentContent } {
+  if (body.companionDocument) {
+    const normalizedDoc = normalizeDocumentContent(body.companionDocument);
+    if (!("error" in normalizedDoc)) {
+      return { document: normalizedDoc.document };
+    }
+  }
+  if (body.companionRows) {
+    const normalized = normalizeCampaignRows(body.companionRows);
+    if (!("error" in normalized)) {
+      return { metrics: computeReportMetrics(normalized.rows) };
+    }
+  }
+  return {};
+}
 
 export async function POST(request: Request) {
   const blocked = guardApiRequest(request, "analyze");
@@ -23,6 +42,8 @@ export async function POST(request: Request) {
       kind?: "csv" | "document";
       rows?: unknown;
       document?: unknown;
+      companionRows?: unknown;
+      companionDocument?: unknown;
     };
 
     const kind =
@@ -33,6 +54,8 @@ export async function POST(request: Request) {
           ? "csv"
           : undefined);
 
+    const companion = optionalCompanion(body);
+
     if (kind === "document") {
       const normalizedDoc = normalizeDocumentContent(body.document);
       if ("error" in normalizedDoc) {
@@ -42,7 +65,7 @@ export async function POST(request: Request) {
           { status }
         );
       }
-      return await analyzeDocument(normalizedDoc.document);
+      return await analyzeDocument(normalizedDoc.document, companion.metrics);
     }
 
     const normalized = normalizeCampaignRows(body.rows);
@@ -54,11 +77,11 @@ export async function POST(request: Request) {
 
     if (hasOpenAIKey()) {
       try {
-        const summary = await generateOpenAISummary(metrics);
+        const summary = await generateOpenAISummary(metrics, companion.document);
         return NextResponse.json({ summary, metrics });
       } catch (error) {
         console.error("OpenAI analyze failed:", error);
-        const summary = buildHeuristicSummary(metrics);
+        const summary = buildHeuristicSummary(metrics, companion.document);
         return NextResponse.json({
           summary,
           metrics,
@@ -67,7 +90,7 @@ export async function POST(request: Request) {
       }
     }
 
-    const summary = buildHeuristicSummary(metrics);
+    const summary = buildHeuristicSummary(metrics, companion.document);
     return NextResponse.json({ summary, metrics });
   } catch (error) {
     return NextResponse.json(
@@ -77,14 +100,20 @@ export async function POST(request: Request) {
   }
 }
 
-async function analyzeDocument(document: DocumentContent) {
+async function analyzeDocument(
+  document: DocumentContent,
+  companionMetrics?: ReportMetrics
+) {
   if (hasOpenAIKey()) {
     try {
-      const summary = await generateOpenAIDocumentSummary(document);
+      const summary = await generateOpenAIDocumentSummary(
+        document,
+        companionMetrics
+      );
       return NextResponse.json({ summary });
     } catch (error) {
       console.error("OpenAI document analyze failed:", error);
-      const summary = buildHeuristicDocumentSummary(document);
+      const summary = buildHeuristicDocumentSummary(document, companionMetrics);
       return NextResponse.json({
         summary,
         warning: "openai_fallback",
@@ -92,6 +121,6 @@ async function analyzeDocument(document: DocumentContent) {
     }
   }
 
-  const summary = buildHeuristicDocumentSummary(document);
+  const summary = buildHeuristicDocumentSummary(document, companionMetrics);
   return NextResponse.json({ summary });
 }

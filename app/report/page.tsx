@@ -1,24 +1,56 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import CampaignTable from "@/components/CampaignTable";
 import ChatPanel from "@/components/ChatPanel";
 import DocumentReportView from "@/components/DocumentReportView";
+import InsightCards from "@/components/InsightCards";
 import MetricsOverview from "@/components/MetricsOverview";
 import SummaryPanel from "@/components/SummaryPanel";
 import UploadZone from "@/components/UploadZone";
-import { clearReportState, loadReportState } from "@/lib/report-storage";
+import { buildIntelligence, compareBriefToCampaigns } from "@/lib/intelligence";
+import { extractDocumentIntelligence } from "@/lib/document-extract";
+import {
+  clearReportState,
+  loadCompanionReport,
+  loadReportState,
+} from "@/lib/report-storage";
 import type { AnalysisSummary, ReportState } from "@/lib/types";
 
 export default function ReportPage() {
   const [report, setReport] = useState<ReportState | null>(null);
+  const [companion, setCompanion] = useState<ReportState | null>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    setReport(loadReportState());
+    const active = loadReportState();
+    setReport(active);
+    setCompanion(active ? loadCompanionReport(active.kind) : null);
     setReady(true);
   }, []);
+
+  const intelligence = useMemo(() => {
+    if (!report || report.kind !== "csv") return null;
+    return buildIntelligence(report.metrics);
+  }, [report]);
+
+  const briefComparison = useMemo(() => {
+    if (!report || !companion) return null;
+    if (report.kind === "csv" && companion.kind === "document") {
+      return compareBriefToCampaigns(
+        extractDocumentIntelligence(companion.document),
+        report.metrics
+      );
+    }
+    if (report.kind === "document" && companion.kind === "csv") {
+      return compareBriefToCampaigns(
+        extractDocumentIntelligence(report.document),
+        companion.metrics
+      );
+    }
+    return null;
+  }, [report, companion]);
 
   const onSummary = (summary: AnalysisSummary) => {
     setReport((prev) => (prev ? { ...prev, summary } : prev));
@@ -101,6 +133,20 @@ export default function ReportPage() {
         </p>
       )}
 
+      {companion && (
+        <p className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--ink)]">
+          {companion.kind === "csv"
+            ? `Campaign CSV “${companion.fileName}” from this session is available for comparison — summary and chat can reconcile this brief with those ratios without inventing document metrics.`
+            : `Narrative brief “${companion.fileName}” from this session is available — summary and chat can check whether this CSV supports the story.`}
+          {briefComparison &&
+          (briefComparison.aligned.length || briefComparison.tensions.length) ? (
+            <span className="mt-1 block text-[var(--muted)]">
+              {briefComparison.aligned[0] ?? briefComparison.tensions[0]}
+            </span>
+          ) : null}
+        </p>
+      )}
+
       {isDocument ? (
         <div className="animate-rise-delay mt-6">
           <DocumentReportView
@@ -114,16 +160,26 @@ export default function ReportPage() {
             <MetricsOverview totals={report.metrics.totals} />
           </div>
 
+          {intelligence && (
+            <div className="animate-rise-delay mt-6">
+              <InsightCards intelligence={intelligence} />
+            </div>
+          )}
+
           <section className="animate-rise-delay-2 mt-8">
             <div className="mb-3 flex items-end justify-between gap-3">
               <h2 className="font-[family-name:var(--font-display)] text-2xl text-[var(--ink)]">
                 Campaigns
               </h2>
               <p className="text-xs text-[var(--muted)]">
-                Sort by spend, CPA, CTR, or ROAS
+                Sort by spend, CPA, CTR, CVR, or ROAS · action from vs-average
+                efficiency
               </p>
             </div>
-            <CampaignTable campaigns={report.metrics.campaigns} />
+            <CampaignTable
+              campaigns={report.metrics.campaigns}
+              classifications={intelligence?.classifications}
+            />
           </section>
         </>
       )}
@@ -134,22 +190,28 @@ export default function ReportPage() {
             <SummaryPanel
               kind="document"
               document={report.document}
+              companion={companion}
               summary={report.summary}
               onSummary={onSummary}
               onReportChange={onReportChange}
             />
-            <ChatPanel kind="document" document={report.document} />
+            <ChatPanel
+              kind="document"
+              document={report.document}
+              companion={companion}
+            />
           </>
         ) : (
           <>
             <SummaryPanel
               kind="csv"
               rows={report.rows}
+              companion={companion}
               summary={report.summary}
               onSummary={onSummary}
               onReportChange={onReportChange}
             />
-            <ChatPanel kind="csv" rows={report.rows} />
+            <ChatPanel kind="csv" rows={report.rows} companion={companion} />
           </>
         )}
       </div>

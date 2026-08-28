@@ -1,7 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { CampaignMetrics } from "@/lib/types";
+import type {
+  CampaignClassification,
+  CampaignMetrics,
+  RecommendedAction,
+} from "@/lib/types";
 import {
   formatCurrency,
   formatNumber,
@@ -9,15 +13,31 @@ import {
   formatRatio,
 } from "@/lib/metrics";
 
-type SortKey = "spend" | "cpa" | "ctr" | "roas" | "campaign";
+type SortKey = "spend" | "cpa" | "ctr" | "cvr" | "roas" | "campaign";
+
+const ACTION_STYLE: Record<RecommendedAction, string> = {
+  scale: "bg-[var(--accent-soft)] text-[var(--accent-deep)]",
+  protect: "bg-[var(--mist)] text-[var(--ink)]",
+  pause: "bg-red-50 text-red-800",
+  test: "bg-amber-50 text-amber-900",
+  watch: "bg-[var(--surface)] text-[var(--muted)]",
+};
 
 interface CampaignTableProps {
   campaigns: CampaignMetrics[];
+  classifications?: CampaignClassification[];
 }
 
-export default function CampaignTable({ campaigns }: CampaignTableProps) {
+export default function CampaignTable({
+  campaigns,
+  classifications = [],
+}: CampaignTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>("spend");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  const classByName = useMemo(() => {
+    return new Map(classifications.map((c) => [c.campaign, c]));
+  }, [classifications]);
 
   const sorted = useMemo(() => {
     const copy = [...campaigns];
@@ -74,11 +94,12 @@ export default function CampaignTable({ campaigns }: CampaignTableProps) {
         <thead className="border-b border-[var(--line)] bg-[var(--mist)]/60">
           <tr>
             <th className="px-4 py-3">{headerBtn("campaign", "Campaign")}</th>
-            <th className="px-4 py-3">{headerBtn("spend", "Spend")}</th>
             <th className="px-4 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
-              Clicks
+              Action
             </th>
+            <th className="px-4 py-3">{headerBtn("spend", "Spend")}</th>
             <th className="px-4 py-3">{headerBtn("ctr", "CTR")}</th>
+            <th className="px-4 py-3">{headerBtn("cvr", "CVR")}</th>
             <th className="px-4 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
               Conv.
             </th>
@@ -87,24 +108,42 @@ export default function CampaignTable({ campaigns }: CampaignTableProps) {
           </tr>
         </thead>
         <tbody>
-          {sorted.map((row) => (
-            <tr
-              key={row.campaign}
-              className="border-b border-[var(--line)]/70 last:border-0 hover:bg-[var(--mist)]/40"
-            >
-              <td className="px-4 py-3 font-medium text-[var(--ink)]">
-                {row.campaign}
-              </td>
-              <td className="px-4 py-3 tabular-nums">{formatCurrency(row.spend)}</td>
-              <td className="px-4 py-3 tabular-nums">{formatNumber(row.clicks)}</td>
-              <td className="px-4 py-3 tabular-nums">{formatPercent(row.ctr)}</td>
-              <td className="px-4 py-3 tabular-nums">
-                {formatNumber(row.conversions)}
-              </td>
-              <td className="px-4 py-3 tabular-nums">{formatCurrency(row.cpa)}</td>
-              <td className="px-4 py-3 tabular-nums">{formatRatio(row.roas)}</td>
-            </tr>
-          ))}
+          {sorted.map((row, idx) => {
+            const cls = classByName.get(row.campaign);
+            const action = cls?.action ?? "watch";
+            return (
+              <tr
+                key={`${row.campaign}-${idx}`}
+                className="border-b border-[var(--line)]/70 last:border-0 hover:bg-[var(--mist)]/40"
+              >
+                <td className="px-4 py-3 font-medium text-[var(--ink)]">
+                  <span>{row.campaign}</span>
+                  {cls?.inferredChannel && cls.inferredChannel !== "Unclassified" && (
+                    <span className="mt-0.5 block text-[11px] font-normal text-[var(--muted)]">
+                      {cls.inferredChannel}
+                      {cls.volumeLimited ? " · thin volume" : ""}
+                    </span>
+                  )}
+                </td>
+                <td className="px-4 py-3">
+                  <span
+                    className={`inline-flex rounded-md px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] ${ACTION_STYLE[action]}`}
+                    title={cls?.reason}
+                  >
+                    {action}
+                  </span>
+                </td>
+                <td className="px-4 py-3 tabular-nums">{formatCurrency(row.spend)}</td>
+                <td className="px-4 py-3 tabular-nums">{formatPercent(row.ctr)}</td>
+                <td className="px-4 py-3 tabular-nums">{formatPercent(row.cvr)}</td>
+                <td className="px-4 py-3 tabular-nums">
+                  {formatNumber(row.conversions)}
+                </td>
+                <td className="px-4 py-3 tabular-nums">{formatCurrency(row.cpa)}</td>
+                <td className="px-4 py-3 tabular-nums">{formatRatio(row.roas)}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
